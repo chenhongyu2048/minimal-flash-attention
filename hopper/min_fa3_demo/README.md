@@ -33,6 +33,11 @@ The top-level params structure is also copied from the original Hopper forward p
 - `hopper/named_barrier.hpp` -> `hopper/min_fa3_demo/include/min_fa3_named_barrier.h`
 - `hopper/flash_fwd_kernel_sm90.h` -> `hopper/min_fa3_demo/include/min_fa3_prologue.h`
 - `hopper/instantiations/flash_fwd_hdim128_bf16_sm90.cu` -> `hopper/min_fa3_demo/csrc/min_fa3_kernel.cu`
+- `hopper/flash.h` -> `hopper/min_fa3_demo/include/min_fa3_varlen_params.h`
+- `hopper/tile_scheduler.hpp` -> `hopper/min_fa3_demo/include/min_fa3_varlen_scheduler.h`
+- `hopper/flash_fwd_launch_template.h` -> `hopper/min_fa3_demo/include/min_fa3_varlen_launch.h`
+- `hopper/flash_prepare_scheduler.cu` -> `hopper/min_fa3_demo/csrc/min_fa3_varlen_prepare_scheduler.cu`
+- `hopper/instantiations/flash_fwd_hdim128_bf16_sm90.cu` -> `hopper/min_fa3_demo/csrc/min_fa3_varlen_kernel.cu`
 
 ## Fixed supported configuration
 
@@ -48,6 +53,30 @@ The top-level params structure is also copied from the original Hopper forward p
   - `o: [B, Sq, H, 128]`
 - Modes: `is_causal=False` and `is_causal=True`
 
+## Varlen sibling kernel
+
+Alongside the fixed-layout BSHD kernel, this demo directory now also contains a separate copied-and-trimmed varlen forward kernel path.
+
+Varlen public API:
+
+- `q: [total_q, qhead, 128]`
+- `k: [total_k, kvhead, 128]`
+- `v: [total_k, kvhead, 128]`
+- `cu_seqlens_q: [B + 1]` with `cu_seqlens_q[-1] == total_q`
+- `cu_seqlens_k: [B + 1]` with `cu_seqlens_k[-1] == total_k`
+- `max_seqlen_q`
+- `max_seqlen_k`
+- `is_causal`
+
+Varlen fixed configuration:
+
+- Architecture: Hopper / SM90 only
+- Direction: forward only
+- Dtype: `torch.bfloat16`
+- Head dim: `128`
+- Layout: flattened varlen tensors with per-batch `cu_seqlens`
+- GQA/MQA: supported when `qhead % kvhead == 0`
+
 ## Retained Hopper forward features
 
 - SM90 WGMMA / GMMA path
@@ -60,7 +89,6 @@ The top-level params structure is also copied from the original Hopper forward p
 ## What was trimmed away
 
 - Backward pass
-- Varlen
 - Paged KV
 - Append KV / KV cache growth
 - Rotary
@@ -100,6 +128,14 @@ cd hopper/min_fa3_demo
 python test_min_fa3.py
 ```
 
+Varlen test:
+
+```bash
+cd hopper/min_fa3_demo
+python test_min_fa3_varlen.py --b 1 --seqlen 128 --qhead 8 --kvhead 8 --headdim 128 --mode both
+python test_min_fa3_varlen.py --b 2 --seqlen 256 --qhead 16 --kvhead 8 --headdim 128 --mode causal
+```
+
 Parameterized test examples:
 
 ```bash
@@ -113,6 +149,15 @@ python test_min_fa3.py --b 2 --seqlen 256 --qhead 16 --kvhead 8 --headdim 128 --
 ```bash
 cd hopper/min_fa3_demo
 python benchmark.py
+```
+
+Varlen benchmark:
+
+```bash
+cd hopper/min_fa3_demo
+python benchmark_varlen.py
+python benchmark_varlen.py --b 4 --seqlen 512,1024,2048 --qhead 32 --kvhead 8 --headdim 128 --mode both
+python benchmark_varlen.py --b 4 --seqlen 256 --qhead 16 --kvhead 8 --headdim 128 --mode causal
 ```
 
 Parameterized benchmark examples:
@@ -147,8 +192,28 @@ o = min_fa3_op.forward(q, k, v, False)
 print(o.shape)
 ```
 
+Varlen usage:
+
+```python
+import torch
+import min_fa3_op
+
+batch_size = 2
+seqlen = 128
+cu_seqlens_q = torch.tensor([0, 128, 256], device="cuda", dtype=torch.int32)
+cu_seqlens_k = torch.tensor([0, 128, 256], device="cuda", dtype=torch.int32)
+
+q = torch.randn(batch_size * seqlen, 16, 128, device="cuda", dtype=torch.bfloat16)
+k = torch.randn(batch_size * seqlen, 8, 128, device="cuda", dtype=torch.bfloat16)
+v = torch.randn(batch_size * seqlen, 8, 128, device="cuda", dtype=torch.bfloat16)
+
+o = min_fa3_op.forward_varlen(q, k, v, cu_seqlens_q, cu_seqlens_k, seqlen, seqlen, False)
+print(o.shape)
+```
+
 ## Current limitations
 
 - The demo currently requires contiguous BSHD tensors.
+- The varlen demo currently requires contiguous flattened `[total_tokens, H, D]` tensors and CUDA `int32` `cu_seqlens`.
 - The output LSE is allocated internally and not exposed.
 - The demo fixes cluster size to `1` to keep the standalone launch path small while preserving the original SM90 forward mainloop and kernel structure.

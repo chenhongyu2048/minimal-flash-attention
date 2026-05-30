@@ -14,6 +14,9 @@ ext_modules = [
             str(this_dir / "bindings.cpp"),
             str(this_dir / "csrc" / "min_fa3_launch.cu"),
             str(this_dir / "csrc" / "min_fa3_kernel.cu"),
+            str(this_dir / "csrc" / "min_fa3_varlen_prepare_scheduler.cu"),
+            str(this_dir / "csrc" / "min_fa3_varlen_launch.cu"),
+            str(this_dir / "csrc" / "min_fa3_varlen_kernel.cu"),
         ],
         include_dirs=[
             str(this_dir / "include"),
